@@ -4,19 +4,19 @@ import type {Recipe} from '../../../lib/recipe';
 import {applyShotPlan,plannerInput,planSchema} from '../../../lib/shot-plan';
 import {validateSceneInput} from '../../../lib/storyboard';
 /** Client request body; each field is validated below before use. */
-type PlanRequest={recipe:Recipe;maxShots:number;targetSeconds?:number;planner?:PlannerChoice};
+type PlanRequest={recipe:Recipe;maxShots:number;targetSeconds?:number;planner?:PlannerChoice;style?:string;format?:string};
 export async function POST(request:Request){
  let submitted=false;
  try{
   if(Number(request.headers.get('content-length'))>150000)return Response.json({error:'Recipe is too large.'},{status:413});
-  const b=await request.json() as PlanRequest;validateSceneInput(b.recipe,0,'9:16','Overhead');
+  const b=await request.json() as PlanRequest;validateSceneInput(b.recipe,0,b.format??'9:16',b.style??'Overhead');
   if(!Number.isInteger(b.maxShots)||b.maxShots< (b.recipe.production?.originalSteps||b.recipe.steps).length||b.maxShots>30)throw new Error('Choose a shot limit between the number of recipe steps and 30.');
   if(b.targetSeconds!==undefined&&(!Number.isInteger(b.targetSeconds)||b.targetSeconds<2*(b.recipe.production?.originalSteps||b.recipe.steps).length||b.targetSeconds>150))throw new Error('Choose a duration budget with at least 2 seconds per source step, up to 150 seconds.');
   if(b.planner!==undefined&&!['standard','alternative','quality','economy'].includes(b.planner))throw new Error('Choose a supported planner.');
   const choice=b.planner||'quality',anthropic=choice==='quality'||choice==='economy';
   const key=request.headers.get(anthropic?'x-anthropic-key':'x-gemini-key');if(!key||key.length>1000)return Response.json({error:anthropic?'Connect an Anthropic planning API key in Settings to plan shots.':'Connect your Google planning API key for this legacy planner.'},{status:401});
   let model:string,output:string,usage:unknown;
-  const input=plannerInput(b.recipe,b.maxShots,b.targetSeconds);
+  const input=plannerInput(b.recipe,b.maxShots,b.targetSeconds,{style:b.style,format:b.format});
   submitted=true;
   if(anthropic){
    const result=await createAnthropicPlan(key,input,choice);if(!result.ok)return Response.json({error:result.error,code:'PLANNER_REJECTED'},{status:result.status,headers:result.retryAfter?{'Retry-After':result.retryAfter}:undefined});
