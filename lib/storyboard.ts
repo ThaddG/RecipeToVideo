@@ -7,8 +7,8 @@ export function validGeneratedFrame(frame:StoryboardFrame|undefined,signature:st
 export function firstAction(text:string){return text.split(/(?<=[.!?])\s+(?=[A-Z])/u)[0].trim();}
 export function splitScene(scene:Scene):Scene[]{const parts=scene.text.split(/(?<=[.!?])\s+(?=[A-Z])/u);const shots:string[]=[];for(const part of parts){if(part.length<45&&shots.length)shots[shots.length-1]+=' '+part;else shots.push(part);}return shots.map((text,i)=>({title:`${scene.title} · Shot ${i+1}`,text,...(i===0&&scene.image?{image:scene.image,...(scene.imageMatch?{imageMatch:scene.imageMatch}:{})}:{})}));}
 export function imagePrompt(recipe:Recipe,index:number,style:string,custom?:string,references:{dish?:boolean;previous?:boolean}={dish:!!recipe.images?.length}){
- if(custom?.trim()){if(custom.trim().length>1000)throw new Error('Image prompts must be 1,000 characters or fewer.');return recipe.steps[index].shot?`${planImagePrompt(recipe,index)} Additional image direction: ${custom.trim()}`:custom.trim();}
- if(recipe.steps[index].shot)return planImagePrompt(recipe,index);
+ if(custom?.trim()){if(custom.trim().length>1000)throw new Error('Image prompts must be 1,000 characters or fewer.');return recipe.steps[index].shot?`${planImagePrompt(recipe,index,'start',style)} Additional image direction: ${custom.trim()}`:custom.trim();}
+ if(recipe.steps[index].shot)return planImagePrompt(recipe,index,'start',style);
  const action=firstAction(recipe.steps[index].text);
  const camera=style==='Overhead'?'Overhead, locked camera.':style==='Rustic'?'Warm rustic kitchen, natural light.':'Natural daylight, realistic cooking photography.';
  let prompt=`Storyboard starting frame for ${recipe.name}. ${camera} Show the correct food and utensil state at the START of this action: ${action} One still moment, before the action completes. Consistent light oak counter, neutral bowls, stainless steel utensils. No text or collage.`;

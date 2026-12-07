@@ -188,3 +188,57 @@ test('image requests distinguish previous starting setups from completed ending 
  assert.equal(calls.length,2);
  }finally{global.fetch=original;}
 });
+// --- Regression tests for the 2026-11-23 live run (style ignored, mid-action start frames, vessel drift) ---
+const eyeLevel=()=>{const r=structuredClone(planned);r.production.bible.camera='Locked eye-level medium shot';return r;};
+test('the chosen style and format reach the planner and override its camera in every planned image prompt',async()=>{
+ const input=plannerInput(recipe,30,undefined,{style:'Overhead',format:'16:9'});
+ assert.match(input,/USER-CHOSEN VISUAL STYLE: Overhead/);assert.match(input,/bible\.camera MUST be: Locked overhead camera looking straight down/);assert.match(input,/16:9 landscape/);
+ assert.match(plannerInput(recipe,30,undefined,{style:'Rustic',format:'9:16'}),/Warm rustic kitchen styling[^.]*; reflect this/);assert.match(plannerInput(recipe,30,undefined,{style:'Rustic',format:'9:16'}),/9:16 vertical/);
+ assert.doesNotMatch(plannerInput(recipe,30),/USER-CHOSEN/);
+ const r=eyeLevel();
+ for(const phase of ['start','end']){const p=planImagePrompt(r,2,phase,'Overhead');assert.match(p,/Camera: Locked overhead camera looking straight down/);assert.doesNotMatch(p,/eye-level/);}
+ assert.match(imagePrompt(r,2,'Overhead'),/straight down/);assert.doesNotMatch(imagePrompt(r,2,'Overhead'),/eye-level/);
+ assert.match(imagePrompt(r,2,'Overhead','Close crop.'),/straight down[\s\S]*Additional image direction: Close crop\./);
+ assert.match(imagePrompt(r,2,'Cinematic'),/Camera: Locked eye-level medium shot/);
+ assert.match(imagePrompt(r,2,'Rustic'),/Warm rustic kitchen styling/);assert.match(imagePrompt(r,2,'Rustic'),/Camera: Locked eye-level medium shot/);
+ assert.match(planImagePrompt(r,2),/eye-level/);
+});
+test('plan and storyboard routes pass style to planning and end frames, and reject unknown values',async()=>{
+ const original=global.fetch,calls=[];global.fetch=async(url,options)=>{calls.push({url:String(url),body:JSON.parse(options.body)});return url.includes('anthropic')?Response.json({stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(fixture)}]}):Response.json({id:'image-task'});};
+ try{
+  const body={recipe,maxShots:30,planner:'economy',style:'Overhead',format:'16:9'};
+  assert.equal((await planRoute(req(body,{'x-anthropic-key':'k'}))).status,200);assert.match(calls[0].body.messages[0].content,/USER-CHOSEN VISUAL STYLE: Overhead[\s\S]*16:9 landscape/);
+  const before=calls.length;for(const bad of [{style:'Neon'},{format:'1:1'}])assert.equal((await planRoute(req({...body,...bad},{'x-anthropic-key':'k'}))).status,400);assert.equal(calls.length,before,'invalid input fails before any provider request');
+  assert.equal((await imageRoute(req({action:'create',recipe:eyeLevel(),index:2,format:'9:16',style:'Overhead',imageModel:'nano',phase:'end'},{'x-runway-key':'k'}))).status,200);
+  const end=calls.at(-1).body.promptText;assert.match(end,/Ending state:/);assert.match(end,/straight down/);assert.doesNotMatch(end,/eye-level/);
+ }finally{global.fetch=original;}
+});
+test('starting frames depict the instant before the action, with added ingredients not yet in the vessel',()=>{
+ const input=plannerInput(recipe,30);
+ assert.match(input,/startState is a still, static tableau of the instant BEFORE the action begins/);assert.match(input,/NOT yet in the destination vessel/);assert.match(input,/Never describe a pour, tilt, stir or other motion in progress in startState/);
+ const start=planImagePrompt(planned,2),end=planImagePrompt(planned,2,'end');
+ assert.match(start,/frozen instant BEFORE the action begins/);assert.match(start,/nothing this shot does has happened yet/);assert.match(start,/NOT yet in the destination vessel/);assert.match(start,/do not depict its result/);assert.match(start,new RegExp(`Starting state: ${planned.steps[2].shot.startState.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`));
+ assert.match(end,/instant AFTER the action finishes/);assert.doesNotMatch(end,/NOT yet in the destination vessel|frozen instant BEFORE/);assert.match(end,new RegExp(`Ending state: ${planned.steps[2].shot.endState.slice(0,20).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`));
+});
+test('every bible vessel and tool is injected into each shot prompt: in-shot items fully, the rest as background identity',()=>{
+ const r=structuredClone(planned),bible=r.production.bible;
+ for(let i=0;i<r.steps.length;i++){
+  const prompt=planImagePrompt(r,i),shot=r.steps[i].shot;
+  for(const item of [...bible.vessels,...bible.tools]){
+   assert.ok(prompt.includes(`${item.id}: ${item.description.slice(0,120)}`),`shot ${i+1} prompt lacks ${item.id}`);
+  }
+  for(const id of [...shot.vesselIds,...shot.toolIds]){const item=[...bible.vessels,...bible.tools].find(x=>x.id===id);assert.ok(planImagePrompt(r,i).includes(`${id}: ${item.description}`));}
+  assert.match(prompt,/no other cookware may appear/);
+ }
+ bible.vessels.find(v=>v.id==='pan').description='Black nonstick 10 inch skillet';
+ assert.match(planImagePrompt(r,2),/pan: Black nonstick 10 inch skillet/);
+ const imageText=imagePrompt(r,0,'Overhead');assert.match(imageText,/saucepan: Small brushed stainless steel saucepan/);
+});
+test('previous-frame references defer to the written cookware descriptions',async()=>{
+ const original=global.fetch,calls=[];global.fetch=async(url,options)=>{calls.push(JSON.parse(options.body));return Response.json({id:'image-task'});};
+ try{
+  const options={action:'create',recipe:planned,index:2,format:'9:16',style:'Overhead',imageModel:'nano',previousFrame:'https://example.com/previous.jpg'};
+  assert.equal((await imageRoute(req(options,{'x-runway-key':'k'}))).status,200);assert.equal((await imageRoute(req({...options,previousFramePhase:'end'},{'x-runway-key':'k'}))).status,200);
+  for(const call of calls)assert.match(call.promptText,/the descriptions win/);
+ }finally{global.fetch=original;}
+});
